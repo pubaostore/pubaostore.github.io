@@ -1,23 +1,24 @@
-const main=document.querySelector('main');
-const admin=document.body.dataset.page==='admin';
-let uid,room, busy=false;
-function check(r){if(r.error)throw r.error;return r.data}
-function status(t){document.querySelector('#chat-status').textContent=t}
+const main=document.querySelector('main'), admin=document.body.dataset.page==='admin';
+let uid,room,busy=false,refreshing=false,selectedStatus='',filter='open',sound=null,seen=new Set(),primed=false;
+const $=s=>document.querySelector(s), check=r=>{if(r.error)throw r.error;return r.data}, status=t=>$('#chat-status').textContent=t;
+const labels={waiting:'상담 대기',active:'상담 중',closed:'상담 종료'};
 async function boot(){
- main.innerHTML='<h1>1:1 <span class="gold">상담</span></h1><p id="chat-status" role="status"></p><div id="rooms" class="toolbar"></div><section class="card"><div id="messages" style="height:360px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></div><form id="send"><label>메시지<textarea required maxlength="2000" name="body" placeholder="문의 내용을 입력하세요"></textarea></label><button>전송</button></form></section><p>비밀번호, 결제정보 등 민감한 정보는 보내지 마세요. 비회원 상담은 같은 브라우저에서 이어갈 수 있습니다.</p>';
- document.querySelector('#send').hidden=true;
- let session=check(await db.auth.getSession()).session;
- if(admin){if(!session||check(await db.rpc('is_admin'))!==true){location.href='admin.html';return}}
- else {if(!session)session=check(await db.auth.signInAnonymously()).session; if(check(await db.rpc('is_admin'))===true){status('관리자 계정입니다. 고객 테스트는 시크릿 창에서 진행하세요.');return}}
- uid=session.user.id;
- if(!admin){let r=check(await db.from('pubao_chat_rooms').select('id').eq('owner_id',uid).maybeSingle());if(!r){let result=await db.from('pubao_chat_rooms').insert({owner_id:uid}).select('id').single();if(result.error?.code==='23505')r=check(await db.from('pubao_chat_rooms').select('id').eq('owner_id',uid).single());else r=check(result)}room=r.id;document.querySelector('#send').hidden=false}
- document.querySelector('#send').onsubmit=async e=>{e.preventDefault();if(!room||busy)return;const f=e.target,b=f.querySelector('button'),body=f.elements.body.value.trim();if(!body)return;busy=true;b.disabled=true;try{check(await db.from('pubao_chat_messages').insert({room_id:room,body}));f.reset();await refresh()}catch(e){status(e.message)}finally{busy=false;b.disabled=false}};
- await refresh();setInterval(()=>{if(!document.hidden)refresh().catch(e=>status(e.message))},3000);
+main.innerHTML=`<h1>1:1 <span class="gold">${admin?'상담 관리':'상담'}</span></h1><p id="chat-status" role="status"></p>${admin?'<div class="toolbar"><button id="sound">알림음 켜기</button><select id="filter"><option value="open">진행 중인 상담</option><option value="closed">종료된 상담</option><option value="all">전체 상담</option></select></div>':''}<div id="rooms" class="toolbar"></div><section class="card"><p id="guide"></p><div id="actions" class="toolbar"></div><div id="messages" style="height:360px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></div><form id="send" hidden><label>메시지<textarea required maxlength="2000" name="body" placeholder="문의 내용을 입력하세요"></textarea></label><button>전송</button></form></section><p>비밀번호, 결제정보 등 민감한 정보는 보내지 마세요. 비회원 상담은 같은 브라우저에서 이어갈 수 있습니다.</p>`;
+let session=check(await db.auth.getSession()).session;
+if(admin){if(!session||check(await db.rpc('is_admin'))!==true){location.href='admin.html';return}$('#filter').onchange=e=>{filter=e.target.value;refresh().catch(fail)};$('#sound').onclick=async()=>{try{sound ||= new (window.AudioContext||window.webkitAudioContext)();await sound.resume();$('#sound').textContent='알림음 켜짐';beep()}catch(e){status(e.message)}}}
+else{if(!session)session=check(await db.auth.signInAnonymously()).session;if(check(await db.rpc('is_admin'))===true){status('관리자 계정입니다. 고객 테스트는 시크릿 창에서 진행하세요.');return}}
+uid=session.user.id;
+if(!admin){let r=check(await db.from('pubao_chat_rooms').select('id').eq('owner_id',uid).order('created_at',{ascending:false}).limit(1).maybeSingle());if(!r)r=check(await db.from('pubao_chat_rooms').insert({owner_id:uid}).select('id').single());room=r.id}
+$('#send').onsubmit=async e=>{e.preventDefault();if(!room||busy||selectedStatus==='closed')return;const f=e.target,body=f.elements.body.value.trim();if(!body)return;busy=true;f.querySelector('button').disabled=true;try{check(await db.from('pubao_chat_messages').insert({room_id:room,body}));f.reset();if(admin&&selectedStatus==='waiting')await change('active');await refresh()}catch(e){fail(e)}finally{busy=false;f.querySelector('button').disabled=false}};
+await refresh();setInterval(()=>refresh().catch(fail),3000);
 }
-let refreshing=false;
+function fail(e){status('연결 오류: '+e.message)}
+function beep(){if(!sound||sound.state!=='running')return;const o=sound.createOscillator(),g=sound.createGain();o.frequency.value=740;g.gain.value=.12;o.connect(g);g.connect(sound.destination);o.start();o.stop(sound.currentTime+.22)}
+async function change(next){const id=room;if(!id)return;check(await db.from('pubao_chat_rooms').update({status:next}).eq('id',id).select('id').single());await refresh()}
+function action(name,next){const b=document.createElement('button');b.type='button';b.textContent=name;b.onclick=()=>{if(next==='closed'&&!confirm('상담을 종료할까요?'))return;b.disabled=true;change(next).catch(fail).finally(()=>b.disabled=false)};$('#actions').append(b)}
 async function refresh(){if(refreshing)return;refreshing=true;try{
- if(admin){const rooms=check(await db.from('pubao_chat_rooms').select('id,created_at').order('created_at',{ascending:false}));const list=document.querySelector('#rooms');list.replaceChildren();for(const r of rooms){const b=document.createElement('button');b.textContent='고객 '+r.id.slice(0,8);b.className=room===r.id?'':'outline';b.onclick=()=>{room=r.id;document.querySelector('#messages').replaceChildren();document.querySelector('#send').hidden=false;refresh().catch(e=>status(e.message))};list.append(b)}if(!room){status('상담 목록에서 고객을 선택하세요.');return}}
- const current=room;const rows=check(await db.from('pubao_chat_messages').select('id,sender_id,body,created_at').eq('room_id',current).order('id',{ascending:false}).limit(200)).reverse();if(current!==room)return;
- const el=document.querySelector('#messages');const bottom=el.scrollHeight-el.scrollTop-el.clientHeight<70;el.replaceChildren();for(const r of rows){const p=document.createElement('p');p.style.textAlign=r.sender_id===uid?'right':'left';p.textContent=(r.sender_id===uid?'나':admin?'고객':'관리자')+' · '+new Date(r.created_at).toLocaleString('ko-KR')+'\n'+r.body;el.append(p)}if(bottom)el.scrollTop=el.scrollHeight;status('상담 연결됨 · 3초마다 갱신');
- }finally{refreshing=false}}
-boot().catch(e=>{if(document.querySelector('#chat-status'))status('연결 오류: '+e.message);else main.textContent=e.message});
+if(admin){const rooms=check(await db.from('pubao_chat_rooms').select('id,created_at,status').order('created_at',{ascending:false}));const recent=check(await db.from('pubao_chat_messages').select('id,sender_id').order('created_at',{ascending:false}).limit(200));if(primed&&recent.some(m=>m.sender_id!==uid&&!seen.has(m.id)))beep();seen=new Set(recent.map(m=>m.id));primed=true;const list=$('#rooms');list.replaceChildren();for(const r of rooms.filter(r=>filter==='all'||(filter==='closed'?r.status==='closed':r.status!=='closed'))){const b=document.createElement('button');b.textContent='고객 '+r.id.slice(0,8)+' · '+(labels[r.status]||r.status);b.className=room===r.id?'':'outline';b.onclick=()=>{room=r.id;$('#messages').replaceChildren();refresh().catch(fail)};list.append(b)}if(!room){status('상담 목록에서 고객을 선택하세요.');return}}
+const current=room;const r=check(await db.from('pubao_chat_rooms').select('status').eq('id',current).single());const rows=check(await db.from('pubao_chat_messages').select('id,sender_id,body,created_at').eq('room_id',current).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(200)).reverse();if(current!==room)return;selectedStatus=r.status;$('#guide').textContent=admin?'상담 상태: '+labels[r.status]:r.status==='closed'?'상담이 종료되었습니다. 추가 문의는 디스코드 고객센터를 이용해 주세요.':'안녕하세요! 푸바오 스토어입니다. 문의 내용을 남겨 주세요. · '+labels[r.status];$('#send').hidden=r.status==='closed';$('#actions').replaceChildren();if(admin){if(r.status==='waiting')action('상담 시작','active');if(r.status==='closed')action('상담 재개','active');else action('상담 종료','closed')}
+const el=$('#messages'),bottom=el.scrollHeight-el.scrollTop-el.clientHeight<70;el.replaceChildren();for(const m of rows){const p=document.createElement('p');p.style.textAlign=m.sender_id===uid?'right':'left';p.textContent=(m.sender_id===uid?'나':admin?'고객':'관리자')+' · '+new Date(m.created_at).toLocaleString('ko-KR')+'\n'+m.body;el.append(p)}if(bottom)el.scrollTop=el.scrollHeight;status('상담 연결됨 · 3초마다 갱신');
+}finally{refreshing=false}}
+boot().catch(fail);
