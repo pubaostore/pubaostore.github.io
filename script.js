@@ -23,7 +23,7 @@ async function detail(){const id=new URLSearchParams(location.search).get('id');
 
 (async function recordPubaoVisit(){try{let id=localStorage.getItem('pubao_visitor_id');if(!id){id=crypto.randomUUID();localStorage.setItem('pubao_visitor_id',id)}const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());if(localStorage.getItem('pubao_visit_day')===day)return;const r=await db.rpc('pubao_record_visit',{p_visitor_id:id});if(!r.error)localStorage.setItem('pubao_visit_day',day)}catch(e){console.warn('방문 기록 실패')}})();
 
-const cdkCategories=['heybox','완유','도유','라펑롱','RASH','pigff','백호참','상자','의류','장갑'];
+const cdkCategories=['G-COIN','heybox','완유','도유','라펑롱','RASH','pigff','백호참','상자','의류','장갑'];
 const collectionCategories=['전체','CDK','총기 DLC','밀수품 DLC','프리미엄 DLC','패스'];
 async function collection(){
  const section=document.createElement('section');section.id='collection';section.innerHTML=`<div class="collection-heading"><div><div class="eyebrow">COLLECTION</div><h1>전체 상품</h1></div><p>상품을 선택하면 상세 정보와 재고를 확인할 수 있습니다.</p></div><div class="collection-tabs" role="group" aria-label="상품 분류"></div><div class="collection-subtabs" role="group" aria-label="CDK 세부 분류" hidden></div><div class="collection-tools"><input id="collection-search" placeholder="상품명 검색" aria-label="상품명 검색"><select id="collection-sort" aria-label="정렬"><option value="default">기본 순서</option><option value="asc">낮은 가격순</option><option value="desc">높은 가격순</option></select><label><input type="checkbox" id="collection-hide">품절 숨기기</label><span id="collection-count"></span></div><div id="collection-items"></div>`;main.append(section);
